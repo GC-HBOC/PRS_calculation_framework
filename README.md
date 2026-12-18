@@ -38,7 +38,7 @@ Pre-computed input VCF files (`<specification.vcf>`) can be obtained from [./mpi
 ### Usage
 
 ```
-usage: prs_calculation.py [-h] [-o OUTPUT] [-a {AFR,EAS,EUR,SAS}] [-ap] [-dec {1,2,3,4,5,6,7,8}] [-d MIN_DEPTH]
+usage: prs_calculation.py [-h] [-o OUTPUT] [-n] [--json_output PATH] [-a {AFR,EAS,EUR,SAS}] [-ap] [-dec {1,2,3,4,5,6,7,8}] [-d MIN_DEPTH]
                           prs_template_file VCF_file
 
 positional arguments:
@@ -51,6 +51,7 @@ options:
                         Specification of CanRisk-compatible output VCF file. Default: Input VCF file name with suffix
                         *.canrisk.vcf
   -n, --novcf           If set, generation of output VCF is omitted (and -o is ignored).
+  --json_output PATH    Write structured calculation results to a JSON file.
   -a {AFR,EAS,EUR,SAS}, --anc {AFR,EAS,EUR,SAS}
                         Specification of presumed ancestry (AFR, EAS, EUR, or SAS). If set, ancestry check is omitted.
   -ap, --anc_prefix     If set, a prefix specifying predicted or pre-defined ancestry will be added to the output file name.
@@ -90,3 +91,22 @@ Euclidean distance to SAS data point is 2.239 (5.95%)
 
 Percentages in bracketes refer to the inversed squared Euclidean distannces, normalized against the sum of all inversed squared Euclidean distannces.
 `min` and `max` report minimum and maximum possible values under consideration of all possible genotypes of loci for which dosage imputation was applied due to missingnes or too low read depth.
+
+### JSON output
+
+Use `--json_output PATH` to write JSON alongside the usual terminal output. JSON numbers retain the calculator's precision regardless of `--dec_places`.
+
+```sh
+python3 prs_calculation.py --novcf --json_output results.json \
+    template_tsv/BCAC_309_hg38.tsv test/NA12718.BCAC_309_hg38.vcf
+```
+
+| Field | Contents |
+| --- | --- |
+| `sample` | VCF sample `id`, `total_variants` in the template, `identified_variants` with accepted calls before depth filtering, and `usable_genotypes` that pass the minimum depth. |
+| `ancestry` | `assigned` population and `check` details. The check contains `sample_coordinates` and `reference_coordinates` in PC1, PC2, PC3 order, plus `euclidean_distances` and `inverse_squared_distance_percentages`. Reference coordinates, distances, and percentages are keyed by population. With `--anc`, `check` is `null`. |
+| `output_vcf` | Path to the CanRisk VCF, including any ancestry prefix. With `--novcf`, this is `null`. |
+| `prs` | `raw`, `z_score`, and left-tailed `percentile` (0 to 100). Each contains `value`, `min`, and `max`. If the ancestry mean or standard deviation is missing, `z_score` and `percentile` are `null`. |
+| `imputation` | `count` and a list of `variants` in template order. Each has `chromosome`, integer `position`, `ref`, `alt`, a `reason` (`low_depth` or `not_genotyped`), and the alternate allele `dosage` used for scoring (0 to 2). Variant identities use the original PRS loci from the template. |
+
+Run the JSON regression tests with `python3 -m unittest discover -s test`.
