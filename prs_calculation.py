@@ -2,12 +2,14 @@ import sys
 import argparse
 import os
 import math
+import json
 
 # implementation based exclusively on Python standard library
 
 parser = argparse.ArgumentParser(epilog="See https://github.com/GC-HBOC/PRS_calculation_framework/ for further documentation.")
 parser.add_argument("-o", "--output", help="Specification of CanRisk-compatible output VCF file. Default: Input VCF file name with suffix *.canrisk.vcf")
 parser.add_argument('-n', '--novcf', action='store_true', help='If set, generation of output VCF is omitted (and -o is ignored).')
+parser.add_argument("-j", "--json_output", metavar="PATH", help="Write structured calculation results to a JSON file.")
 parser.add_argument("-a", "--anc", type=str, choices=['AFR', 'EAS', 'EUR', 'SAS'], help="Specification of presumed ancestry (AFR, EAS, EUR, or SAS). If set, ancestry check is omitted.")
 parser.add_argument("-ap", "--anc_prefix", action = 'store_true', help="If set, a prefix specifying predicted or pre-defined ancestry will be added to the output file name.")
 parser.add_argument("-dec", "--dec_places", type=int, choices=range(1,9), default=3, help="Maximum number of decimal places in terminal output (default: 3).")
@@ -195,6 +197,7 @@ if nvalid == 1:
 else:
     sys.stdout.write('=> Genotypes of ' + str(nvalid) + ' variants will be included in PRS calculation\n')
 
+ancestry_check = None
 ANCS = ["AFR", "EAS", "EUR", "SAS"]
 if ANC == None:
     #### ANC CHECK
@@ -271,11 +274,38 @@ if ANC == None:
 
     minind = [edafr, edeas, edeur, edsas].index(min([edafr, edeas, edeur, edsas]))
     ANC = ANCS[minind]
+    if args.json_output is not None:
+        distances = dict(zip(ANCS, [edafr, edeas, edeur, edsas]))
+        ancestry_check = {
+            "sample_coordinates": [X, Y, Z],
+            "reference_coordinates": {
+                "AFR": [AFR_X, AFR_Y, AFR_Z],
+                "EAS": [EAS_X, EAS_Y, EAS_Z],
+                "EUR": [EUR_X, EUR_Y, EUR_Z],
+                "SAS": [SAS_X, SAS_Y, SAS_Z],
+            },
+            "euclidean_distances": distances,
+            "inverse_squared_distance_percentages": {
+                ancestry: 100 * (1 / distance**2) / denominator
+                for ancestry, distance in distances.items()
+            },
+        }
 sys.stdout.write('=> Sample is ' + ANC + '\n' )
 
 # OFNAME was specified initially 
 if args.anc_prefix: OFNAME = os.path.join(os.path.dirname(OFNAME), ANC + '_' + os.path.basename(OFNAME))
 
+if args.json_output is not None:
+    protected_paths = [TEMPLATE, INPUT_VCF]
+    if not NOVCF:
+        protected_paths.append(OFNAME)
+    for path in protected_paths:
+        if (os.path.realpath(args.json_output) == os.path.realpath(path)
+                or (os.path.exists(args.json_output) and os.path.exists(path)
+                    and os.path.samefile(args.json_output, path))):
+            parser.error("--json_output must differ from the input and output VCF and template paths")
+
+imputed_dosages = {}
 PRS_SUM = 0
 PRS_SUM_MIN, PRS_SUM_MAX = 0, 0
  
@@ -306,7 +336,10 @@ if not NOVCF:
                 if DP[i] < MINDP:
                     anc_ind = ANCS.index(ANC)
                     outfile.write('.\tGT:DS\t./.:' + str(AFS[REF_VARS[i]][anc_ind] * 2) )
-                    PRS_SUM += AFS[REF_VARS[i]][anc_ind] * 2 * WEIGHTS[i]
+                    dosage = AFS[REF_VARS[i]][anc_ind] * 2
+                    PRS_SUM += dosage * WEIGHTS[i]
+                    if args.json_output is not None:
+                        imputed_dosages[i] = dosage
                     if WEIGHTS[i] >= 0:
                         PRS_SUM_MAX += 2 * WEIGHTS[i]
                     else:
@@ -342,7 +375,10 @@ if not NOVCF:
                 outfile.write("NotGenotyped\t.\t") # FILTER & INFO
                 anc_ind = ANCS.index(ANC)
                 outfile.write('GT:DS\t./.:' + str(AFS[REF_VARS[i]][anc_ind] * 2) )
-                PRS_SUM += AFS[REF_VARS[i]][anc_ind] * 2 * WEIGHTS[i]
+                dosage = AFS[REF_VARS[i]][anc_ind] * 2
+                PRS_SUM += dosage * WEIGHTS[i]
+                if args.json_output is not None:
+                    imputed_dosages[i] = dosage
                 if WEIGHTS[i] >= 0:
                     PRS_SUM_MAX += 2 * WEIGHTS[i]
                 else:
@@ -355,7 +391,10 @@ else:
         if FOUND[i]:
             if DP[i] < MINDP:
                 anc_ind = ANCS.index(ANC)
-                PRS_SUM += AFS[REF_VARS[i]][anc_ind] * 2 * WEIGHTS[i]
+                dosage = AFS[REF_VARS[i]][anc_ind] * 2
+                PRS_SUM += dosage * WEIGHTS[i]
+                if args.json_output is not None:
+                    imputed_dosages[i] = dosage
                 if WEIGHTS[i] >= 0:
                     PRS_SUM_MAX += 2 * WEIGHTS[i]
                 else:
@@ -381,7 +420,10 @@ else:
                         PRS_SUM_MAX += WEIGHTS[i]               
         else:
             anc_ind = ANCS.index(ANC)
-            PRS_SUM += AFS[REF_VARS[i]][anc_ind] * 2 * WEIGHTS[i]
+            dosage = AFS[REF_VARS[i]][anc_ind] * 2
+            PRS_SUM += dosage * WEIGHTS[i]
+            if args.json_output is not None:
+                imputed_dosages[i] = dosage
             if WEIGHTS[i] >= 0:
                 PRS_SUM_MAX += 2 * WEIGHTS[i]
             else:
@@ -441,3 +483,43 @@ if ZSCORE or ZSCORE == 0:
     PERC_MAX = 0.5 * (1 + math.erf(ZSCORE_MAX / math.sqrt(2))) * 100
     sys.stdout.write("=> Left-tailed percentile is " + str(round(PERC, args.dec_places)) + ' (min=' + str(round(PERC_MIN, args.dec_places))  + ', max=' + str(round(PERC_MAX, args.dec_places)) +")\n")
     
+
+if args.json_output is not None:
+    imputed_variants = []
+    for i, dosage in imputed_dosages.items():
+        chrom, pos, ref, alt = REF_VARS[i]
+        imputed_variants.append({
+            "chromosome": chrom,
+            "position": int(pos),
+            "ref": ref,
+            "alt": alt,
+            "reason": "low_depth" if FOUND[i] else "not_genotyped",
+            "dosage": dosage,
+        })
+
+    results = {
+        "sample": {
+            "id": SAMPLE,
+            "total_variants": len(FOUND),
+            "identified_variants": sum(FOUND),
+            "usable_genotypes": nvalid,
+        },
+        "ancestry": {"assigned": ANC, "check": ancestry_check},
+        "output_vcf": None if NOVCF else OFNAME,
+        "prs": {
+            "raw": {"value": PRS_SUM, "min": PRS_SUM_MIN, "max": PRS_SUM_MAX},
+            "z_score": None if ZSCORE is None else {
+                "value": ZSCORE, "min": ZSCORE_MIN, "max": ZSCORE_MAX,
+            },
+            "percentile": None if ZSCORE is None else {
+                "value": PERC, "min": PERC_MIN, "max": PERC_MAX,
+            },
+        },
+        "imputation": {"count": len(imputed_variants), "variants": imputed_variants},
+    }
+    try:
+        json_text = json.dumps(results, indent=2, allow_nan=False)
+        with open(args.json_output, "w", encoding="utf-8") as json_file:
+            json_file.write(json_text + "\n")
+    except (OSError, ValueError) as error:
+        sys.exit(f"Could not write JSON output to {args.json_output}: {error}")
