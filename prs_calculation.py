@@ -9,7 +9,7 @@ import json
 parser = argparse.ArgumentParser(epilog="See https://github.com/GC-HBOC/PRS_calculation_framework/ for further documentation.")
 parser.add_argument("-o", "--output", help="Specification of CanRisk-compatible output VCF file. Default: Input VCF file name with suffix *.canrisk.vcf")
 parser.add_argument('-n', '--novcf', action='store_true', help='If set, generation of output VCF is omitted (and -o is ignored).')
-parser.add_argument("--json_output", metavar="PATH", help="Write structured calculation results to a JSON file.")
+parser.add_argument("-j", "--json_output", metavar="PATH", help="Write structured calculation results to a JSON file.")
 parser.add_argument("-a", "--anc", type=str, choices=['AFR', 'EAS', 'EUR', 'SAS'], help="Specification of presumed ancestry (AFR, EAS, EUR, or SAS). If set, ancestry check is omitted.")
 parser.add_argument("-ap", "--anc_prefix", action = 'store_true', help="If set, a prefix specifying predicted or pre-defined ancestry will be added to the output file name.")
 parser.add_argument("-dec", "--dec_places", type=int, choices=range(1,9), default=3, help="Maximum number of decimal places in terminal output (default: 3).")
